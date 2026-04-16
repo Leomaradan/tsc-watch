@@ -9,19 +9,33 @@ const typescriptPrettyErrorRegex = /:\d+:\d+ \- error TS\d+: /;
 const typescriptErrorRegex = /\(\d+,\d+\): error TS\d+: /;
 const typescriptEmittedFileRegex = /(TSFILE:)\s*(.*)/;
 
+// errors
 const compilationCompleteWithErrorRegex =
   / Found [^0][0-9]* error[s]?\. Watching for file changes\./;
+const nativeCompilationCompleteWithErrorRegex = /Found [^0]?\d* error[s]? in /;
+
+// no errors
 const compilationCompleteWithoutErrorRegex = / Found 0 errors\. Watching for file changes\./;
-const compilationCompleteRegex =
-  /( Compilation complete\. Watching for file changes\.| Found \d+ error[s]?\. Watching for file changes\.)/;
+
+// compilation started
 const compilationStartedRegex =
   /( Starting compilation in watch mode\.\.\.| File change detected\. Starting incremental compilation\.\.\.)/;
 
+const nativeCompilationStartedRegex = /build starting at /;
+
+// compilation complete
+const compilationCompleteRegex =
+  /( Compilation complete\. Watching for file changes\.| Found \d+ error[s]?\. Watching for file changes\.)/;
+
+const nativeCompilationCompleteRegex = /build finished in /;
+
 const newAdditionToSyntax = [
-  ' -w, --watch                                        Watch input files. [always on]',
+  ' -w, --watch                                        Watch input files. [on by default, use --noWatch to disable]',
   ' --onSuccess COMMAND                                Executes `COMMAND` on **every successful** compilation.',
   ' --onFirstSuccess COMMAND                           Executes `COMMAND` on the **first successful** compilation.',
   ' --onFailure COMMAND                                Executes `COMMAND` on **every failed** compilation.',
+  ' --onEmit COMMAND                                   Executes debounced `COMMAND` on **every emitted file**, ignoring unchanged files and disregards compilation success or failure.',
+  ' --onEmitDebounceMs DELAY                           Delay by which to debounce `--onEmit` (default: 300).',
   ' --onCompilationStarted COMMAND                     Executes `COMMAND` on **every compilation start** event.',
   ' --onCompilationComplete COMMAND                    Executes `COMMAND` on **every successful or failed** compilation.',
   ' --noColors                                         Removes the red/green colors from the compiler output',
@@ -36,6 +50,7 @@ function color(line: string, noClear: boolean = false): string {
 
   // completed with error:
   line = line.replace(compilationCompleteWithErrorRegex, (m) => `\u001B[31m${m}\u001B[39m`); // Red
+  line = line.replace(nativeCompilationCompleteWithErrorRegex, (m) => `\u001B[31m${m}\u001B[39m`); // Red
 
   // completed without error:
   line = line.replace(compilationCompleteWithoutErrorRegex, (m) => `\u001B[32m${m}\u001B[39m`); // Green
@@ -74,11 +89,14 @@ export function print(
 }
 
 export function deleteClear(line: string): string {
-  const buffer = Buffer.from(line);
-  if (buffer.length >= 2 && buffer[0] === 0x1b && buffer[1] === 0x63) {
-    return line.substr(2);
-  }
-  return line;
+  // '\x1bc11:40:16 - Starting compilation in watch mode...'
+  // '\x1b[2J\x1b[3J\x1b[H11:33:28 - Starting compilation in watch mode...'
+  const result = line
+    .replace(/^\x1b\[2J/, '')
+    .replace(/^\x1b\[3J/, '')
+    .replace(/^\x1b\[H/, '')
+    .replace(/^\x1bc/, '');
+  return result;
 }
 
 export function manipulate(line: string): string {
@@ -87,12 +105,17 @@ export function manipulate(line: string): string {
 
 export function detectState(line: string) {
   const clearLine = stripAnsi(line);
-  const compilationStarted = compilationStartedRegex.test(clearLine);
+  const compilationStarted =
+    compilationStartedRegex.test(clearLine) || nativeCompilationStartedRegex.test(clearLine);
+
   const compilationError =
     compilationCompleteWithErrorRegex.test(clearLine) ||
+    nativeCompilationCompleteWithErrorRegex.test(clearLine) ||
     typescriptErrorRegex.test(clearLine) ||
     typescriptPrettyErrorRegex.test(clearLine);
-  const compilationComplete = compilationCompleteRegex.test(clearLine);
+
+  const compilationComplete =
+    compilationCompleteRegex.test(clearLine) || nativeCompilationCompleteRegex.test(clearLine);
   const fileEmittedExec = typescriptEmittedFileRegex.exec(clearLine);
   const fileEmitted = fileEmittedExec !== null ? fileEmittedExec[2] : null; // if the regex is not null it will return an array with 3 elements
 

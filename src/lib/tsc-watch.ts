@@ -4,6 +4,7 @@ import nodeCleanup, { uninstall } from 'node-cleanup';
 import spawn from 'cross-spawn';
 import { run } from './runner';
 import { extractArgs } from './args-manager';
+import { debounce } from './debounce';
 import { manipulate, detectState, deleteClear, print } from './stdout-manipulator';
 import { createInterface } from 'readline';
 import { ChildProcess } from 'child_process';
@@ -12,6 +13,7 @@ let firstTime = true;
 let firstSuccessKiller: (() => Promise<void>) | null = null;
 let successKiller: (() => Promise<void>) | null = null;
 let failureKiller: (() => Promise<void>) | null = null;
+let emitKiller: (() => Promise<void>) | null = null;
 let compilationStartedKiller: (() => Promise<void>) | null = null;
 let compilationCompleteKiller: (() => Promise<void>) | null = null;
 
@@ -19,15 +21,17 @@ const {
   onFirstSuccessCommand,
   onSuccessCommand,
   onFailureCommand,
+  onEmitCommand,
+  onEmitDebounceMs,
   onCompilationStarted,
   onCompilationComplete,
-  maxNodeMem,
   noColors,
   noClear,
   requestedToListEmittedFiles,
   signalEmittedFiles,
   silent,
-  compiler,
+  compilationRunner,
+  compilationRunnerArgs,
   args,
 } = extractArgs(process.argv);
 
@@ -71,6 +75,27 @@ function killProcesses(currentCompilationId: number, killAll: boolean): Promise<
   return runningKillProcessesPromise;
 }
 
+let runningKillEmitProcessesPromise: Promise<number> | null = null;
+// The same as `killProcesses`, but we separate it to avoid canceling each other
+function killEmitProcesses(currentEmitId: number): Promise<number> {
+  if (runningKillEmitProcessesPromise) {
+    return runningKillEmitProcessesPromise.then(() => currentEmitId);
+  }
+
+  let emitKilled = Promise.resolve();
+  if (emitKiller) {
+    emitKilled = emitKiller();
+    emitKiller = null;
+  }
+
+  runningKillEmitProcessesPromise = emitKilled.then(() => {
+    runningKillEmitProcessesPromise = null;
+    return currentEmitId;
+  });
+
+  return runningKillEmitProcessesPromise;
+}
+
 function runOnCompilationStarted(): void {
   if (onCompilationStarted) {
     compilationStartedKiller = run(onCompilationStarted);
@@ -101,38 +126,14 @@ function runOnSuccessCommand(): void {
   }
 }
 
-function getTscPath(): string {
-  let tscBin: string;
-  try {
-    return require.resolve(compiler);
-  } catch (e: any) {
-    if (e.code === 'MODULE_NOT_FOUND') {
-      console.error(e.message);
-      process.exit(9);
-    }
-    throw e;
-  }
-}
+const debouncedEmit = onEmitCommand
+  ? debounce(() => {
+      emitKiller = run(onEmitCommand);
+    }, onEmitDebounceMs)
+  : undefined;
 
-interface INodeSettings {
-  maxNodeMem: string | null;
-  requestedToListEmittedFiles: boolean;
-  signalEmittedFiles: boolean;
-}
-
-function spawnTsc(
-  { maxNodeMem, requestedToListEmittedFiles, signalEmittedFiles }: INodeSettings,
-  args: string[],
-): ChildProcess {
-  const tscBin = getTscPath();
-  const nodeArgs = [
-    ...(maxNodeMem ? [`--max_old_space_size=${maxNodeMem}`] : []),
-    tscBin,
-    ...(signalEmittedFiles || requestedToListEmittedFiles ? ['--listEmittedFiles'] : []),
-    ...args,
-  ];
-
-  return spawn('node', nodeArgs);
+function runOnEmitCommand(): void {
+  debouncedEmit?.();
 }
 
 function echoExit(code: number | null, signal: string | null) {
@@ -142,7 +143,7 @@ function echoExit(code: number | null, signal: string | null) {
 }
 
 let compilationErrorSinceStart = false;
-const tscProcess = spawnTsc({ maxNodeMem, requestedToListEmittedFiles, signalEmittedFiles }, args);
+const tscProcess = spawn(compilationRunner, [...compilationRunnerArgs, ...args]);
 if (!tscProcess.stdout) {
   throw new Error('Unable to read Typescript stdout');
 }
@@ -156,7 +157,16 @@ tscProcess.stderr.pipe(process.stderr);
 const rl = createInterface({ input: tscProcess.stdout });
 
 let compilationId = 0;
-let lines: string[] = [];
+let emitId = 0;
+
+function triggerOnEmit() {
+  if (onEmitCommand) {
+    killEmitProcesses(++emitId).then(
+      (previousEmitId) => previousEmitId === emitId && runOnEmitCommand(),
+    );
+  }
+}
+
 rl.on('line', function (input) {
   if (noClear) {
     input = deleteClear(input);
@@ -180,6 +190,7 @@ rl.on('line', function (input) {
 
   if (state.fileEmitted !== null) {
     Signal.emitFile(state.fileEmitted);
+    triggerOnEmit();
   }
 
   if (compilationStarted) {
@@ -210,6 +221,7 @@ rl.on('line', function (input) {
           firstTime = false;
           Signal.emitFirstSuccess();
           runOnFirstSuccessCommand();
+          triggerOnEmit();
         }
 
         Signal.emitSuccess();
@@ -249,6 +261,12 @@ if (typeof process.on === 'function') {
       case 'run-on-success-command':
         if (successKiller) {
           successKiller().then(runOnSuccessCommand);
+        }
+        break;
+
+      case 'run-on-emit-command':
+        if (emitKiller) {
+          emitKiller().then(runOnEmitCommand);
         }
         break;
 

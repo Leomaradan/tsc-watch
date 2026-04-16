@@ -1,4 +1,50 @@
 # @gilamran/tsc-watch CHANGELOG
+## v7.2.0 - 29/09/2025
+
+- feature: Fixed support for tsgo (native compilation) using `--compileCommand` argument.
+
+# @gilamran/tsc-watch CHANGELOG
+## v7.1.1 - 28/05/2025
+
+- feature: Added support for tsgo (native compilation))
+
+# @gilamran/tsc-watch CHANGELOG
+## v7.0.0 - 25/05/2025
+
+- feature: Globally installed `tsc-watch` will use the local compiler if it exists, otherwise it will use the global `tsc` compiler.
+- Update existing test code to pass the new version of typescript
+- Update existing test code to work in Mac OS(M1 chip)
+
+# @gilamran/tsc-watch CHANGELOG
+## v6.3.1 - 18/05/2025
+
+- big fix: off-by-one error tsc-watch. thanks to @rodw for the PR
+# @gilamran/tsc-watch CHANGELOG
+## v6.3.0 - 16/04/2024
+
+- Added `--noWatch` argument
+
+## v6.2.1 - 13/11/2024
+- bug fix: Fixed new version of Typescript clear codes. thanks to @staszekj
+
+## v6.2.0 - 28/03/2024
+- feature: Using prepublish. thanks to @llllvvuu
+
+## v6.1.0 - 27/03/2024
+- feature: --noEmit. thanks to @llllvvuu
+
+## v6.0.5 - 27/03/2024
+- fix: error TS6369: Option '--build' must be the first command line argument. thanks to @llllvvuu
+
+## v6.0.4 - 29/04/2023
+- Automate CRLF to LF conversion 
+
+## v6.0.3 - 29/04/2023
+- Fixed (Again CRLF to LF)
+
+## v6.0.1 - 28/04/2023
+- Upgraded to the latest versions of dev dependencies
+- fixed failing test on node 18
 
 ## v6.0.0 - 12/09/2022
 - killing processes once, and waiting for them to complete before starting a new one
